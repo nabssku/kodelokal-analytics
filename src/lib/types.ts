@@ -46,6 +46,7 @@ export type EventRow = {
 };
 
 export type Overview = {
+  range: number;
   visits30: number;
   visitsPrev: number;
   sessions30: number;

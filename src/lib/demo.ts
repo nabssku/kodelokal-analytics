@@ -54,7 +54,38 @@ export const demoClients: ClientRow[] = [
   };
 });
 
-export function demoOverview(): Overview {
+const DEMO_LEAD_RATE = 0.054;
+const DEMO_SESSION_RATE = 0.82;
+
+/** Kunjungan demo yang deterministik untuk offset hari (0 = hari ini). */
+function demoVisits(offset: number): number {
+  const base = snapshot.daily.find((d) => d.offset === offset % 30);
+  const waves = [1, 0.93, 0.87, 0.9, 0.84];
+  const wave = waves[Math.floor(offset / 30)] ?? 0.84;
+  const wobble = 1 + 0.04 * Math.sin(offset * 1.7);
+  return Math.max(40, Math.round((base?.visits ?? 170) * wave * wobble));
+}
+
+function demoDaily(range: number): Overview["daily"] {
+  const days: Overview["daily"] = [];
+  for (let offset = range - 1; offset >= 0; offset--) {
+    const visits = demoVisits(offset);
+    days.push({
+      date: new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10),
+      visits,
+      leads: Math.round(visits * DEMO_LEAD_RATE),
+    });
+  }
+  return days;
+}
+
+function demoWindowTotals(range: number, shift: number) {
+  let visits = 0;
+  for (let offset = shift; offset < shift + range; offset++) visits += demoVisits(offset);
+  return visits;
+}
+
+export function demoOverview(range = 30): Overview {
   const t = snapshot.totals;
   const funnelLabels: Record<string, string> = {
     page_view: "Kunjungan",
@@ -62,28 +93,39 @@ export function demoOverview(): Overview {
     contact: "Hubungi",
     deal: "Deal",
   };
+  const daily = demoDaily(range);
+  const visits = daily.reduce((sum, d) => sum + d.visits, 0);
+  const leads = Math.round(visits * DEMO_LEAD_RATE);
+  const deals = Math.round(leads * (t.deal30 / t.contact30));
+  const scale = visits / t.visits30;
+  const prev = demoWindowTotals(range, range);
+  const scaleMetric = (items: Array<{ name: string; total: number }>) =>
+    items.map((item) => ({ ...item, total: Math.max(1, Math.round(item.total * scale)) }));
+  const funnelBase = snapshot.funnel[0]?.total || 1;
+
   return {
-    visits30: t.visits30,
-    visitsPrev: t.visitsPrev30,
-    sessions30: t.sessions30,
-    leads30: t.contact30,
-    deals30: t.deal30,
-    conversion: t.visits30 ? (t.contact30 / t.visits30) * 100 : 0,
-    daily: snapshot.daily.map((d) => ({
-      date: new Date(Date.now() - d.offset * 86400000).toISOString().slice(0, 10),
-      visits: d.visits,
-      leads: Math.round(d.visits * 0.055),
+    range,
+    visits30: visits,
+    visitsPrev: prev,
+    sessions30: Math.round(visits * DEMO_SESSION_RATE),
+    leads30: leads,
+    deals30: deals,
+    conversion: visits ? (leads / visits) * 100 : 0,
+    daily,
+    funnel: snapshot.funnel.map((f) => ({
+      ...f,
+      label: funnelLabels[f.type] ?? f.type,
+      total: Math.round((f.total / funnelBase) * visits),
     })),
-    funnel: snapshot.funnel.map((f) => ({ ...f, label: funnelLabels[f.type] ?? f.type })),
-    referrers: snapshot.referrers,
-    devices: snapshot.devices,
-    countries: snapshot.countries,
+    referrers: scaleMetric(snapshot.referrers),
+    devices: scaleMetric(snapshot.devices),
+    countries: scaleMetric(snapshot.countries),
     topSites: demoSites
       .map((s) => ({
         slug: s.slug,
         name: s.name,
-        visits: s.visits30,
-        leads: s.leads30,
+        visits: Math.round(s.visits30 * scale),
+        leads: Math.round(s.leads30 * scale),
         conversion: s.visits30 ? (s.leads30 / s.visits30) * 100 : 0,
       }))
       .sort((a, b) => b.visits - a.visits)
